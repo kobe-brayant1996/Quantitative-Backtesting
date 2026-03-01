@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>缠论回测系统</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --bg:#0b1437;--card:#111c44;--border:#1b2c68;
+  --text:#e0e0f0;--dim:#7b8ec8;
+  --green:#22c55e;--red:#ef4444;--cyan:#06b6d4;
+  --purple:#7c3aed;--blue:#3b82f6;
+}
+body{background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding:20px 28px;min-height:100vh}
+
+/* ===== 顶部 ===== */
+.topbar{display:flex;align-items:center;gap:14px;margin-bottom:20px}
+.btn{padding:10px 28px;border:none;border-radius:6px;font-size:.9rem;cursor:pointer;font-weight:700;transition:all .15s}
+.btn-start{background:var(--purple);color:#fff}
+.btn-start:hover{background:#6d28d9}
+.btn-start:disabled{background:#333;color:#666;cursor:not-allowed}
+.btn-stop{background:var(--red);color:#fff}
+.btn-stop:hover{background:#dc2626}
+.btn-stop:disabled{opacity:0;pointer-events:none;width:0;padding:0;overflow:hidden}
+.badge{padding:4px 14px;border-radius:12px;font-size:.78rem;font-weight:600}
+.badge-idle{background:#1e293b;color:var(--dim)}
+.badge-running{background:rgba(34,197,94,.15);color:var(--green);animation:pulse 1.5s infinite}
+.badge-done{background:rgba(34,197,94,.2);color:var(--green)}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.5}}
+
+/* ===== KPI ===== */
+.kpi-row{display:grid;grid-template-columns:repeat(6,1fr);gap:14px;margin-bottom:20px}
+.kpi{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:18px 12px;text-align:center}
+.kpi .val{font-size:1.6rem;font-weight:800;margin-bottom:2px;font-variant-numeric:tabular-nums}
+.kpi .lbl{font-size:.78rem;color:var(--dim)}
+.c-green{color:var(--green)}.c-red{color:var(--red)}.c-white{color:#fff}
+
+/* ===== 图表 ===== */
+.chart-grid{display:grid;grid-template-columns:3fr 2fr;gap:14px;margin-bottom:20px}
+.chart-card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px 18px}
+.chart-card h3{font-size:.85rem;font-weight:700;margin-bottom:12px;color:var(--text)}
+.chart-wrap{position:relative;width:100%;height:200px}
+
+/* ===== 交易表 ===== */
+.section{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px 18px;margin-bottom:20px}
+.section h3{font-size:.85rem;font-weight:700;margin-bottom:10px}
+.tbl-wrap{max-height:260px;overflow-y:auto}
+table{width:100%;border-collapse:collapse;font-size:.8rem}
+th{padding:8px 10px;text-align:left;color:var(--dim);font-weight:600;border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--card)}
+td{padding:7px 10px;border-bottom:1px solid rgba(27,44,104,.4)}
+tr:hover td{background:rgba(255,255,255,.03)}
+.tag-l{color:var(--green);font-weight:700}.tag-s{color:var(--red);font-weight:700}
+
+/* ===== 日志 ===== */
+#log{height:180px;overflow-y:auto;font-family:"SF Mono",Consolas,monospace;font-size:.73rem;line-height:1.7;white-space:pre-wrap;word-break:break-all;color:#8899bb}
+#log .hi-open{color:var(--green);font-weight:600}
+#log .hi-close{color:var(--cyan);font-weight:600}
+#log .hi-reduce{color:#eab308}
+.log-head{display:flex;justify-content:space-between;align-items:center}
+.log-head span{font-size:.72rem;color:var(--dim);cursor:pointer}
+.log-head span:hover{color:#fff}
+
+@media(max-width:900px){.kpi-row{grid-template-columns:repeat(3,1fr)}.chart-grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <button class="btn btn-start" id="btnStart" onclick="startBacktest()">开始回测</button>
+  <button class="btn btn-stop" id="btnStop" onclick="stopBacktest()" disabled>停止</button>
+  <span class="badge badge-idle" id="badge">就绪</span>
+</div>
+
+<div class="kpi-row">
+  <div class="kpi"><div class="val c-white" id="kTotal">—</div><div class="lbl">总交易次数</div></div>
+  <div class="kpi"><div class="val" id="kWR">—</div><div class="lbl">胜率</div></div>
+  <div class="kpi"><div class="val c-white" id="kPR">—</div><div class="lbl">盈亏比</div></div>
+  <div class="kpi"><div class="val" id="kPnl">—</div><div class="lbl">累计收益</div></div>
+  <div class="kpi"><div class="val" id="kDD">—</div><div class="lbl">最大回撤</div></div>
+  <div class="kpi"><div class="val c-white" id="kBal">—</div><div class="lbl">账户权益</div></div>
+</div>
+
+<div class="chart-grid">
+  <div class="chart-card"><h3>累计收益曲线</h3><div class="chart-wrap"><canvas id="cEquity"></canvas></div></div>
+  <div class="chart-card"><h3>单笔盈亏</h3><div class="chart-wrap"><canvas id="cPnl"></canvas></div></div>
+</div>
+<div class="chart-grid">
+  <div class="chart-card"><h3>平仓类型分布</h3><div class="chart-wrap"><canvas id="cExit"></canvas></div></div>
+  <div class="chart-card"><h3>信号类型统计</h3><div class="chart-wrap"><canvas id="cSignal"></canvas></div></div>
+</div>
+
+<div class="section" id="tableSection">
+  <h3>交易记录 <span id="tCount" style="font-weight:400;color:var(--dim);font-size:.78rem"></span></h3>
+  <div class="tbl-wrap" id="tblWrap">
+    <table>
+      <thead><tr><th>#</th><th>方向</th><th>信号类型</th><th>开仓价</th><th>平仓价</th><th>盈亏%</th><th>平仓类型</th></tr></thead>
+      <tbody id="tBody"></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="section">
+  <div class="log-head"><h3>运行日志</h3><span onclick="document.getElementById('log').textContent=''">清空</span></div>
+  <div id="log"></div>
+</div>
+
+<script>
+let sse=null, tIdx=0, eqData=[0], pnlList=[];
+let chartEq=null, chartPnl=null, chartExit=null, chartSig=null;
+
+const COLORS={
+  cyan:'#06b6d4', cyanFill:'rgba(6,182,212,.12)',
+  green:'rgba(34,197,94,.85)', red:'rgba(239,68,68,.85)',
+  blue:'rgba(96,165,250,.8)', purple:'rgba(139,92,246,.6)',
+  grid:'rgba(27,44,104,.5)', tick:'#5a6fa0',
+  donut:['#6366f1','#06b6d4','#22c55e','#f59e0b','#ef4444','#ec4899']
+};
+
+/* ====== Controls ====== */
+function startBacktest(){
+  resetUI();
+  $('btnStart').disabled=true; $('btnStop').disabled=false;
+  setBadge('running','运行中');
+  sse=new EventSource('/run');
+  sse.onmessage=e=>{try{handle(JSON.parse(e.data))}catch(err){console.warn(err)}};
+  sse.onerror=()=>{sse.close();sse=null;$('btnStart').disabled=false;$('btnStop').disabled=true;
+    if($('badge').textContent==='运行中')setBadge('idle','连接断开')};
+}
+function stopBacktest(){fetch('/stop');$('btnStop').disabled=true;setBadge('idle','正在停止...')}
+function $(id){return document.getElementById(id)}
+function setBadge(cls,txt){const b=$('badge');b.className='badge badge-'+cls;b.textContent=txt}
+function resetUI(){
+  tIdx=0;eqData=[0];pnlList=[];
+  $('tBody').innerHTML='';$('tCount').textContent='';$('log').textContent='';
+  ['kTotal','kWR','kPR','kPnl','kDD','kBal'].forEach(id=>$(id).textContent='—');
+  [chartEq,chartPnl,chartExit,chartSig].forEach(c=>{if(c)c.destroy()});
+  chartEq=chartPnl=chartExit=chartSig=null;
+}
+
+/* ====== Event dispatch ====== */
+function handle(e){
+  switch(e.type){
+    case'log':addLog(e.msg);break;
+    case'trade_open':addLog(`  ★ ${e.dir>0?'做多':'做空'} ${e.signal} @ ${e.price}  大级别:${e.trend}`,'hi-open');
+      setBadge('running',e.dir>0?'持仓中 — 多':'持仓中 — 空');break;
+    case'trade_reduce':addLog(`  ▼ 减仓 @ ${e.price}  通道:${e.channel}  盈亏:${e.pnl}%`,'hi-reduce');break;
+    case'trade_close':onClose(e);break;
+    case'stats':onStats(e.data);break;
+    case'complete':if(sse){sse.close();sse=null}$('btnStart').disabled=false;$('btnStop').disabled=true;setBadge('done','已完成');break;
+  }
+}
+function addLog(msg,cls){
+  const el=$('log');
+  if(cls){const s=document.createElement('span');s.className=cls;s.textContent=msg+'\n';el.appendChild(s)}
+  else el.appendChild(document.createTextNode(msg+'\n'));
+  el.scrollTop=el.scrollHeight;
+}
+
+/* ====== Trade close → table + live equity ====== */
+function onClose(e){
+  tIdx++;
+  const sign=e.pnl>=0?'+':'';
+  const r=document.createElement('tr');
+  r.innerHTML=`<td>${tIdx}</td><td class="${e.dir>0?'tag-l':'tag-s'}">${e.dir>0?'多':'空'}</td><td>${e.signal}</td><td>${e.entry}</td><td>${e.exit}</td><td style="color:var(--${e.pnl>=0?'green':'red'});font-weight:700">${sign}${e.pnl}%</td><td>${e.exit_type}</td>`;
+  $('tBody').appendChild(r);$('tCount').textContent=`(${tIdx}笔)`;
+  $('tblWrap').scrollTop=$('tblWrap').scrollHeight;
+  pnlList.push(e.pnl);
+  const last=eqData[eqData.length-1]||0;
+  eqData.push(Math.round((last+e.pnl)*100)/100);
+  drawEquity();drawPnlBars();
+  addLog(`  ✕ 平仓 ${e.exit_type} | ${e.entry}→${e.exit} | ${sign}${e.pnl}%`,'hi-close');
+  setBadge('running','运行中');
+}
+
+/* ====== Stats → fill KPI + all charts ====== */
+function onStats(s){
+  if(!s)return;
+  $('kTotal').textContent=s.total;
+  const wr=$('kWR');wr.textContent=s.win_rate+'%';wr.className='val '+(s.win_rate>=50?'c-green':'c-red');
+  $('kPR').textContent=s.profit_ratio.toFixed(2);
+  const pn=$('kPnl');pn.textContent=(s.total_pnl>=0?'+':'')+s.total_pnl+'%';pn.className='val '+(s.total_pnl>=0?'c-green':'c-red');
+  const dd=$('kDD');dd.textContent=s.max_dd+'%';dd.className='val c-red';
+  $('kBal').textContent=Number(s.balance).toLocaleString(undefined,{minimumFractionDigits:2});
+  if(s.equity_curve&&s.equity_curve.length>1){eqData=s.equity_curve;drawEquity()}
+  if(s.trade_pnls&&s.trade_pnls.length>0){pnlList=s.trade_pnls;drawPnlBars()}
+  if(s.exit_stats)drawExitDonut(s.exit_stats);
+  if(s.signal_stats)drawSignalBars(s.signal_stats);
+}
+
+/* ====== Chart helpers ====== */
+const baseOpts=(noX)=>({responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},
+  scales:{x:{grid:{color:COLORS.grid,drawBorder:false},ticks:{color:COLORS.tick,font:{size:10}}},
+          y:{grid:{color:COLORS.grid,drawBorder:false},ticks:{color:COLORS.tick,font:{size:10}}}}});
+
+function drawEquity(){
+  if(typeof Chart==='undefined')return;
+  const ctx=$('cEquity');if(!ctx)return;
+  const labels=eqData.map((_,i)=>String(i));
+  if(chartEq){chartEq.data.labels=labels;chartEq.data.datasets[0].data=eqData;chartEq.update('none');return}
+  try{chartEq=new Chart(ctx,{type:'line',data:{labels,datasets:[{data:eqData,
+    borderColor:COLORS.cyan,backgroundColor:COLORS.cyanFill,fill:true,tension:.35,
+    pointRadius:eqData.length>20?0:2,borderWidth:2}]},
+    options:{...baseOpts(),scales:{x:{grid:{color:COLORS.grid,drawBorder:false},ticks:{color:COLORS.tick,font:{size:10}}},
+      y:{grid:{color:COLORS.grid,drawBorder:false},ticks:{color:COLORS.tick,font:{size:10},callback:v=>v+'%'}}}}})}catch(e){console.warn(e)}
+}
+
+function drawPnlBars(){
+  if(typeof Chart==='undefined')return;
+  const ctx=$('cPnl');if(!ctx)return;
+  const labels=pnlList.map((_,i)=>String(i+1));
+  const bg=pnlList.map(v=>v>=0?COLORS.green:COLORS.red);
+  if(chartPnl){chartPnl.data.labels=labels;chartPnl.data.datasets[0].data=pnlList;chartPnl.data.datasets[0].backgroundColor=bg;chartPnl.update('none');return}
+  try{chartPnl=new Chart(ctx,{type:'bar',data:{labels,datasets:[{data:pnlList,backgroundColor:bg,borderRadius:2,barPercentage:.7}]},
+    options:{...baseOpts(),scales:{x:{grid:{display:false},ticks:{color:COLORS.tick,font:{size:10}}},
+      y:{grid:{color:COLORS.grid,drawBorder:false},ticks:{color:COLORS.tick,font:{size:10},callback:v=>v+'%'}}}}})}catch(e){console.warn(e)}
+}
+
+function drawExitDonut(es){
+  if(typeof Chart==='undefined')return;
+  const ctx=$('cExit');if(!ctx)return;
+  const labels=Object.keys(es);if(!labels.length)return;
+  const data=labels.map(k=>es[k].count);
+  if(chartExit){chartExit.destroy();chartExit=null}
+  try{chartExit=new Chart(ctx,{type:'doughnut',data:{labels,datasets:[{data,
+    backgroundColor:COLORS.donut.slice(0,labels.length),borderWidth:0,hoverOffset:6}]},
+    options:{responsive:true,maintainAspectRatio:false,cutout:'60%',
+      plugins:{legend:{position:'bottom',labels:{color:COLORS.tick,font:{size:11},padding:14,usePointStyle:true,pointStyleWidth:10}}}}})}catch(e){console.warn(e)}
+}
+
+function drawSignalBars(ss){
+  if(typeof Chart==='undefined')return;
+  const ctx=$('cSignal');if(!ctx)return;
+  const labels=Object.keys(ss);if(!labels.length)return;
+  const totals=labels.map(k=>ss[k].count);
+  const wins=labels.map(k=>ss[k].wins);
+  if(chartSig){chartSig.destroy();chartSig=null}
+  try{chartSig=new Chart(ctx,{type:'bar',data:{labels,datasets:[
+    {label:'总次数',data:totals,backgroundColor:COLORS.blue,borderRadius:3,barPercentage:.6},
+    {label:'盈利次数',data:wins,backgroundColor:COLORS.green,borderRadius:3,barPercentage:.6}]},
+    options:{responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{position:'top',align:'end',labels:{color:COLORS.tick,font:{size:11},padding:12,usePointStyle:true,pointStyleWidth:10}}},
+      scales:{x:{grid:{display:false},ticks:{color:COLORS.tick,font:{size:10}}},
+              y:{grid:{color:COLORS.grid,drawBorder:false},ticks:{color:COLORS.tick,font:{size:10},stepSize:1}}}}})}catch(e){console.warn(e)}
+}
+</script>
+</body>
+</html>
